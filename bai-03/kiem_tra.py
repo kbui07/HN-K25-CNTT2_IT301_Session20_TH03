@@ -92,76 +92,83 @@ def no_scan(func, *words):
         assert w not in src, f"không duyệt cả list ({w.strip()})"
 
 import random
-from chuyen_theo_gio import make_trips, window_sums, busiest, quietest, moving_average
+import loc_gia
+from loc_gia import make_catalog, check_price, in_range, below, at_least, suggest, add_product
 
 
-def brute(trips, k):
-    if k <= 0 or k > len(trips):
-        return []
-    return [sum(trips[s:s + k]) for s in range(len(trips) - k + 1)]
+def codes_of(rows):
+    return [r[1] for r in rows]
 
 
-def check_sums():
-    trips = make_trips()
-    copy = list(trips)
-    for k in range(1, 25):
-        assert window_sums(trips, k) == brute(trips, k), "sai với k = %d" % k
-    assert window_sums(trips, 24) == [sum(trips)] and window_sums(trips, 1) == trips
-    assert window_sums(trips, 0) == [] and window_sums(trips, 25) == [] and window_sums([], 1) == [] and window_sums(trips, -3) == []
-    assert trips == copy, "không sửa list"
-    rng = random.Random(22)
-    for _ in range(200):
-        t = [rng.randint(0, 30) for _ in range(rng.randint(0, 12))]
-        k = rng.randint(-1, 13)
-        assert window_sums(t, k) == brute(t, k), (t, k)
+def check_filters():
+    c = make_catalog()
+    copy = list(c)
+    assert codes_of(in_range(c, 3990000, 8990000)) == ["NK1002", "NK1005", "NK1001", "NK1004", "NK1008"], "hai đầu khoảng phải được tính"
+    assert codes_of(in_range(c, 4000000, 6000000)) == [] and in_range(c, 0, 200000000) == c
+    assert codes_of(in_range(c, 2490000, 2490000)) == ["NK1007"]
+    raises(ValueError, "Khoảng giá không hợp lệ: 9.000.000đ - 3.000.000đ", lambda: in_range(c, 9000000, 3000000))
+    assert codes_of(below(c, 3990000)) == ["NK1007"] and below(c, 0) == []
+    assert codes_of(at_least(c, 12990000)) == ["NK1003", "NK1006"] and at_least(c, 30000000) == []
+    assert in_range([], 0, 10) == [] and below([], 5) == [] and at_least([], 5) == []
+    out = in_range(c, 0, 200000000)
+    assert out is not c, "trả list mới"
+    assert c == copy
+    for func in (in_range, below, at_least, suggest):
+        src = body_of(func)
+        assert "for " not in src and "while " not in src, func.__name__ + " phải dùng bisect, không vòng lặp"
 
 
-def check_best():
-    trips = make_trips()
-    for k in (1, 2, 3, 6, 24):
-        sums = brute(trips, k)
-        assert busiest(trips, k) == (sums.index(max(sums)), max(sums)), "đông nhất, k = %d" % k
-        assert quietest(trips, k) == (sums.index(min(sums)), min(sums)), "vắng nhất, k = %d" % k
-    assert busiest(trips, 1) == (8, 510), "giờ 8 và giờ 18 cùng 510 chuyến: chọn giờ sớm hơn"
-    assert busiest([5, 5, 5, 5], 2) == (0, 10) and quietest([5, 5, 5, 5], 2) == (0, 10)
-    assert quietest([9, 1, 1, 9, 1, 1], 2) == (1, 2)
-    assert busiest(trips, 25) is None and quietest([], 1) is None
-    assert moving_average([10, 20, 40, 5], 3) == [23.3, 21.7] and moving_average(trips, 24) == [round(sum(trips) / 24, 1)]
-    assert moving_average(trips, 30) == []
+def check_suggest_add():
+    c = make_catalog()
+    best, nxt = suggest(c, 8990000)
+    assert best[1] == "NK1008" and nxt[1] == "NK1003"
+    assert suggest(c, 9000000)[0][1] == "NK1008"
+    assert suggest(c, 2000000) == (None, c[0]) and suggest(c, 30000000) == (c[-1], None)
+    assert suggest([], 5) == (None, None)
+    assert check_price(" 3.990.000 ") == 3990000
+    for bad in ("-1", "200000001", "3,5", "x", ""):
+        raises(ValueError, "Giá phải là số nguyên từ 0 đến 200000000", lambda: check_price(bad))
+    codes = {r[1] for r in c}
+    assert add_product(c, codes, "3.990.000", "nk1009", " Quạt điều hòa ") == ((3990000, "NK1009", "Quạt điều hòa"), 3)
+    assert codes_of(c)[1:4] == ["NK1002", "NK1005", "NK1009"] and "NK1009" in codes
+    assert add_product(c, codes, "0", "NK1010", "Ổ cắm")[1] == 0
+    raises(ValueError, "Mã sản phẩm đã có: NK1001", lambda: add_product(c, codes, "100", "nk1001", "x"))
+    raises(ValueError, "Mã sản phẩm phải có dạng NK và 4 chữ số", lambda: add_product(c, codes, "100", "NK10", "x"))
+    raises(ValueError, "Tên sản phẩm phải có từ 1 đến 40 ký tự", lambda: add_product(c, codes, "100", "NK1011", ""))
+    assert len(c) == 10 and c == sorted(c)
 
 
 def check_big():
-    rng = random.Random(22)
-    trips = [rng.randint(0, 900) for _ in range(300000)]
-    sums = run_limited(lambda: window_sums(trips, 100000), 2, "300.000 giờ, khung 100.000 giờ phải xong trong 2 giây: không cộng lại từng khung")
-    assert len(sums) == 200001 and sums[0] == sum(trips[:100000]) and sums[-1] == sum(trips[-100000:])
-    got = run_limited(lambda: busiest(trips, 100000), 2, "busiest phải xong trong 2 giây")
-    assert got == (sums.index(max(sums)), max(sums))
+    rng = random.Random(20)
+    c = sorted((rng.randrange(0, 50000000, 1000), "NK%05d" % k, "SP") for k in range(100000))
+    prices = [r[0] for r in c]
+    qs = []
+    for _ in range(20000):
+        a, b = rng.randrange(50000000), rng.randrange(50000000)
+        qs.append((min(a, b), max(a, b)))
+    res = run_limited(lambda: [len(in_range(c, a, b)) for a, b in qs[:2000]] + [suggest(c, a)[0] for a, _ in qs], 2,
+                      "truy vấn trên 100.000 sản phẩm phải xong trong 2 giây")
+    for (a, b), got in zip(qs[:5], res[:5]):
+        assert got == sum(1 for p in prices if a <= p <= b)
 
 
 def check_cli():
     out = run_cli()
     appear_in_order(out, [
-        '23h: 70 chuyến',
-        'Có 24 giờ',
-        'Đông nhất: 17h-19h, 1410 chuyến',
-        'Đông nhất: 8h-8h, 510 chuyến',
-        'Vắng nhất: 2h-4h, 45 chuyến',
-        'Vắng nhất: 0h-23h, 5550 chuyến',
-        'Trung bình trượt 6 giờ (19 khung): 28.3 51.7 117.5 200.0 248.3 281.7 315.0 341.7 318.3 268.3 256.7 271.7 308.3 336.7 360.0 375.0 371.7 341.7 273.3',
-        'Trung bình trượt 24 giờ (1 khung): 231.2',
-        'Lỗi: Số giờ phải là số nguyên từ 1 đến 24',
-        'Lỗi: Số giờ phải là số nguyên từ 1 đến 24',
-        'Lỗi: Số giờ phải là số nguyên từ 1 đến 24',
-        'Lựa chọn không hợp lệ, vui lòng nhập số từ 1 đến 5.',
-        'Tạm biệt!',
+        "8. NK1006 | Laptop văn phòng | 24.990.000đ", "Có 8 sản phẩm",
+        "1. NK1002 | Máy lọc không khí | 3.990.000đ", "5. NK1008 | Điều hòa 1HP | 8.990.000đ", "Có 5 sản phẩm",
+        "Lỗi: Khoảng giá không hợp lệ: 9.000.000đ - 3.000.000đ", "Có 1 sản phẩm", "Có 2 sản phẩm",
+        "Lỗi: Lựa chọn lọc phải từ 1 đến 4", "Vừa túi tiền nhất: NK1008 | Điều hòa 1HP | 8.990.000đ",
+        "Rẻ nhất vượt ngân sách: NK1003 | Tivi 55 inch | 12.990.000đ", "Vừa túi tiền nhất: không có",
+        "Lỗi: Giá phải là số nguyên từ 0 đến 200000000", "Đã thêm NK1009 ở vị trí 4", "Lỗi: Mã sản phẩm đã có: NK1001",
+        "Lựa chọn không hợp lệ, vui lòng nhập số từ 1 đến 5.", "Danh mục có 9 sản phẩm. Tạm biệt!",
     ])
 
 
 CHECKS = [
-    ("Tổng của mọi khung k giờ: k = 1, k = cả ngày, k không hợp lệ", check_sums),
-    ("Khung đông nhất, vắng nhất (bằng nhau chọn sớm nhất), trung bình trượt", check_best),
-    ("300.000 giờ với khung 100.000 giờ trong 2 giây", check_big),
+    ("Lọc trong khoảng, dưới, từ mức giá: hai đầu, giá trùng, khoảng ngược, rỗng; không vòng lặp", check_filters),
+    ("Gợi ý theo ngân sách, kiểm tra giá, thêm sản phẩm đúng chỗ", check_suggest_add),
+    ("Truy vấn trên 100.000 sản phẩm trong 2 giây", check_big),
     ("Chạy thử main.py theo kịch bản phím", check_cli),
 ]
 
@@ -170,24 +177,36 @@ CHECKS = [
 KEYS = [
     '1',
     '2',
-    '3',
+    '1',
+    '3.990.000',
+    '8990000',
     '2',
     '1',
-    '3',
-    '3',
-    '3',
-    '24',
-    '4',
-    '6',
-    '4',
-    '24',
+    '9000000',
+    '3000000',
     '2',
-    '0',
     '2',
-    '25',
+    '3990000',
+    '2',
     '3',
-    'abc',
+    '12990000',
+    '2',
     '7',
+    '3',
+    '8990000',
+    '3',
+    '2000000',
+    '3',
+    '-5',
+    '4',
+    '3990000',
+    'nk1009',
+    'Quạt điều hòa',
+    '4',
+    '100000',
+    'NK1001',
+    'Bàn ủi',
+    '9',
     '5',
 ]
 
